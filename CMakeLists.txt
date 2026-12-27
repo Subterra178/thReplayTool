@@ -61,7 +61,27 @@ target_link_libraries(imguiLib PUBLIC ${thSdlTarget})
 # --- 解析コア(GUIに依存しない) ---
 add_library(thCore STATIC
     src/core/decode.cpp
+    src/core/replayParser.cpp
+    src/core/th06Parser.cpp
+    src/core/th06ncParser.cpp
+    src/core/th07Parser.cpp
+    src/core/th08Parser.cpp
+    src/core/th09Parser.cpp
+    src/core/th095Parser.cpp
+    src/core/th10Parser.cpp
+    src/core/th11Parser.cpp
     src/core/th12Parser.cpp
+    src/core/th125Parser.cpp
+    src/core/th128Parser.cpp
+    src/core/th13Parser.cpp
+    src/core/th14Parser.cpp
+    src/core/th143Parser.cpp
+    src/core/th15Parser.cpp
+    src/core/th16Parser.cpp
+    src/core/th165Parser.cpp
+    src/core/th17Parser.cpp
+    src/core/th18Parser.cpp
+    src/core/th20Parser.cpp
     src/core/csvExport.cpp
     src/core/xlsxExport.cpp
     src/core/sjis.cpp

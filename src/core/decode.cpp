@@ -8,7 +8,7 @@ std::vector<uint8_t> decryptData(const std::vector<uint8_t>& data,
     std::vector<uint8_t> out(data);
     size_t left = size;
     if (size % blockSize < blockSize / 4) left -= size % blockSize;
-    left -= size & 1;
+    if (left > 0) left -= size & 1; // 小さい奇数サイズでleftがアンダーフローしないように
 
     size_t pos = 0;
     uint8_t key = base;

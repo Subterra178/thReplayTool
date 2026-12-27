@@ -1,4 +1,5 @@
 #include "core/replayMeta.h"
+#include <cstring>
 #include <cstdlib>
 #include <sstream>
 #include <vector>
@@ -81,29 +82,118 @@ ReplayMeta parseReplayMeta(const std::string& userInfo) {
     return m;
 }
 
-std::string displayChara(const std::string& chara) {
-    static const struct {
-        const char* raw;
-        const char* jp;
-    } table[] = {
-        {"ReimuA", "霊夢A"}, {"ReimuB", "霊夢B"}, {"MarisaA", "魔理沙A"},
-        {"MarisaB", "魔理沙B"}, {"SanaeA", "早苗A"}, {"SanaeB", "早苗B"},
+namespace {
+    // ゲームごとの機体。対応作品を増やすときはここに1行足す
+    struct GameChara {
+        const char* gameId;
+        std::vector<const char*> names; // 日本語名(charaIndex順)
+        std::vector<const char*> rawNames; // ユーザーデータ等の英字名
+        std::vector<const char*> shotNames; // 機体種別の接尾辞(shotType順)
     };
-    for (const auto& t : table) if (chara == t.raw) return t.jp;
+
+    const GameChara& charaTableForGame(const std::string& gameId) {
+        static const std::vector<GameChara> tables = {
+            {"th06nc", {"霊夢", "魔理沙"}, {"Reimu", "Marisa"}, {"A", "B"}},
+            {"th06", {"霊夢", "魔理沙"}, {"Reimu", "Marisa"}, {"A", "B"}},
+            {"th07", {"霊夢", "魔理沙", "咲夜"}, {"Reimu", "Marisa", "Sakuya"}, {"A", "B"}},
+            {"th08", {"霊夢＆紫", "魔理沙＆アリス", "咲夜＆レミリア", "妖夢＆幽々子",
+                      "霊夢", "紫", "魔理沙", "アリス", "咲夜", "レミリア", "妖夢", "幽々子"},
+                     {"ReimuYukari", "MarisaAlice", "SakuyaRemilia", "YoumuYuyuko",
+                      "Reimu", "Yukari", "Marisa", "Alice", "Sakuya", "Remilia", "Youmu", "Yuyuko"},
+                     {""}},
+            {"th09", {"霊夢", "魔理沙", "咲夜", "妖夢", "鈴仙", "チルノ", "リリカ", "メルラン",
+                      "ルナサ", "ミスティア", "てゐ", "文", "小町", "映姫"},
+                     {"Reimu", "Marisa", "Sakuya", "Youmu", "Reisen", "Cirno", "Lyrica", "Merlin",
+                      "Lunasa", "Mystia", "Tewi", "Aya", "Komachi", "Shikieiki"},
+                     {""}},
+            {"th095", {"文"}, {"Aya"}, {""}},
+            {"th125", {"文", "はたて"}, {"Aya", "Hatate"}, {""}},
+            {"th128", {"チルノ"}, {"Cirno"}, {""}},
+            {"th13", {"霊夢", "魔理沙", "早苗", "妖夢"}, {"Reimu", "Marisa", "Sanae", "Youmu"}, {""}},
+            {"th14", {"霊夢", "魔理沙", "咲夜"}, {"Reimu", "Marisa", "Sakuya"}, {"A", "B"}},
+            {"th143", {"正邪"}, {"Seija"}, {""}},
+            {"th15", {"霊夢", "魔理沙", "早苗", "鈴仙"}, {"Reimu", "Marisa", "Sanae", "Reisen"}, {""}},
+            {"th16", {"霊夢", "チルノ", "文", "魔理沙"}, {"Reimu", "Cirno", "Aya", "Marisa"}, {"(春)", "(夏)", "(秋)", "(冬)"}},
+            {"th165", {"菫子"}, {"Sumireko"}, {""}},
+            {"th17", {"霊夢", "魔理沙", "妖夢"}, {"Reimu", "Marisa", "Youmu"}, {"W", "O", "E"}},
+            {"th18", {"霊夢", "魔理沙", "咲夜", "早苗"}, {"Reimu", "Marisa", "Sakuya", "Sanae"}, {""}},
+            {"th20", {"霊夢", "魔理沙", "早苗", "藍"}, {"Reimu", "Marisa", "Sanae", "Ran"}, {""}},
+            {"th10", {"霊夢", "魔理沙"}, {"Reimu", "Marisa"}, {"A", "B", "C"}},
+            {"th11", {"霊夢", "魔理沙"}, {"Reimu", "Marisa"}, {"A", "B", "C"}},
+            {"th12", {"霊夢", "魔理沙", "早苗"}, {"Reimu", "Marisa", "Sanae"}, {"A", "B"}},
+        };
+        for (const GameChara& t : tables) if (gameId == t.gameId) return t;
+        return tables.back();
+    }
+}
+
+std::string displayChara(const std::string& gameId, const std::string& chara) {
+    const GameChara& t = charaTableForGame(gameId);
+    for (size_t i = 0; i < t.rawNames.size(); ++i) {
+        for (const char* shot : t.shotNames) {
+            if (chara == std::string(t.rawNames[i]) + shot) return std::string(t.names[i]) + shot;
+            if (chara == std::string(t.rawNames[i]) + " " + shot) return std::string(t.names[i]) + shot;
+        }
+        if (chara == t.rawNames[i]) return t.names[i];
+    }
     return chara;
 }
 
-std::string headerCharaName(int charaIndex, int shotType) {
-    static const char* names[] = {"霊夢", "魔理沙", "早苗"};
-    if (charaIndex < 0 || charaIndex > 2) return "?";
-    std::string s = names[charaIndex];
-    if (shotType == 0) s += "A";
-    else if (shotType == 1) s += "B";
+std::string headerCharaName(const std::string& gameId, int charaIndex, int shotType) {
+    const GameChara& t = charaTableForGame(gameId);
+    if (charaIndex < 0 || charaIndex >= static_cast<int>(t.names.size())) return "?";
+    std::string s = t.names[static_cast<size_t>(charaIndex)];
+    if (shotType >= 0 && shotType < static_cast<int>(t.shotNames.size())) s += t.shotNames[static_cast<size_t>(shotType)];
     return s;
 }
 
+std::string difficultyName(const std::string& gameId, int difficulty) {
+    if (gameId == "th13" && difficulty == 5) return "Overdrive";
+    return difficultyName(difficulty);
+}
+
 std::string difficultyName(int difficulty) {
-    static const char* names[] = {"Easy", "Normal", "Hard", "Lunatic", "Extra"};
-    if (difficulty < 0 || difficulty > 4) return "?";
+    static const char* names[] = {"Easy", "Normal", "Hard", "Lunatic", "Extra", "Phantasm"};
+    if (difficulty < 0 || difficulty > 5) return "?";
     return names[difficulty];
+}
+
+std::string extractThpracLine(const std::vector<uint8_t>& file) {
+    // thpracの保存形式(thpracソースのReplaySaveParamで確認):
+    // - th08以降: ユーザーデータのUSERチャンクとして末尾に追加。
+    //   チャンク本文が "PRAC" + JSON
+    // - th06/th07: ファイル末尾に JSON(4バイト境界まで0埋め) + u32サイズ + "PRAC"
+    // どちらも "PRAC{...}" の1行に整えて返す
+    static const char needle[] = "PRAC{";
+    if (file.size() >= sizeof(needle) - 1) {
+        for (size_t i = 0; i + sizeof(needle) - 1 <= file.size(); ++i) {
+            if (std::memcmp(file.data() + i, needle, sizeof(needle) - 1) != 0) continue;
+            int depth = 0;
+            for (size_t end = i + 4; end < file.size(); ++end) {
+                if (file[end] == '{') ++depth;
+                else if (file[end] == '}' && --depth == 0) {
+                    return "\n" + std::string(file.begin() + static_cast<std::ptrdiff_t>(i),
+                                       file.begin() + static_cast<std::ptrdiff_t>(end + 1)) + "\n";
+                }
+            }
+            return "";
+        }
+    }
+    if (file.size() > 8 && std::memcmp(file.data() + file.size() - 4, "PRAC", 4) == 0) {
+        const size_t sizeOff = file.size() - 8;
+        const uint32_t paramSize = static_cast<uint32_t>(file[sizeOff]) |
+            (static_cast<uint32_t>(file[sizeOff + 1]) << 8) |
+            (static_cast<uint32_t>(file[sizeOff + 2]) << 16) |
+            (static_cast<uint32_t>(file[sizeOff + 3]) << 24);
+        if (paramSize > 0 && paramSize < 512 && paramSize + 8 <= file.size()) {
+            const size_t jsonOff = file.size() - 8 - paramSize;
+            if (file[jsonOff] == '{') {
+                std::string json(file.begin() + static_cast<std::ptrdiff_t>(jsonOff),
+                                 file.begin() + static_cast<std::ptrdiff_t>(jsonOff + paramSize));
+                while (!json.empty() && json.back() == '\0') json.pop_back();
+                return "\nPRAC" + json + "\n";
+            }
+        }
+    }
+    return "";
 }

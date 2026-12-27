@@ -1,5 +1,7 @@
 #pragma once
+#include <cstdint>
 #include <string>
+#include <vector>
 
 struct ReplayMeta {
     std::string title;
@@ -27,7 +29,13 @@ struct ReplayMeta {
 
 ReplayMeta parseReplayMeta(const std::string& userInfo);
 
-std::string displayChara(const std::string& chara);
+// ファイルからthpracのPRAC{...}行を探して返す(無ければ空文字列)。
+// th08以降はUSERチャンク、th06/th07はファイル末尾のトレーラ形式。
+// コメントの溢れ等でユーザーデータのチャンク列が途切れていても拾えるようにするため
+std::string extractThpracLine(const std::vector<uint8_t>& file);
 
-std::string headerCharaName(int charaIndex, int shotType);
+std::string displayChara(const std::string& gameId, const std::string& chara);
+
+std::string headerCharaName(const std::string& gameId, int charaIndex, int shotType);
 std::string difficultyName(int difficulty);
+std::string difficultyName(const std::string& gameId, int difficulty);

@@ -10,7 +10,7 @@
 #include "core/csvExport.h"
 #include "core/pathUtil.h"
 #include "core/xlsxExport.h"
-#include "core/th12Parser.h"
+#include "core/replayParser.h"
 #include "implot.h"
 #include "ui/nativeMenu.h"
 
@@ -131,7 +131,7 @@ bool App::loadFile(const std::string& path) {
         return false;
     }
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    ParseResult r = parseTh12(bytes);
+    ParseResult r = parseReplay(bytes);
     if (!r.ok) {
         loadError_ = pathFromUtf8(path).filename().u8string() + ": " + r.error;
         return false;
@@ -162,7 +162,8 @@ void App::selectStage(Doc& doc, int index) {
     doc.stageIndex = index;
     doc.data = doc.stages[static_cast<size_t>(index)];
     doc.rows.clear();
-    for (const KeyDef& def : th12Keys()) doc.rows.push_back({def, extractRuns(doc.data.frames, def.mask)});
+    for (const KeyDef& def : keysForGame(doc.data.gameId)) doc.rows.push_back(
+        {def, extractRuns(doc.data.frames, def.mask)});
     doc.realTime = cumulativeRealTime(doc.data);
     doc.manualEnd = static_cast<int>(doc.data.frames.size());
     doc.useManualEnd = false;
@@ -244,8 +245,7 @@ void App::drawDocument() {
         ImGui::TextUnformatted(tr("ステージ:", "Stage:"));
         for (size_t i = 0; i < d.stages.size(); ++i) {
             ImGui::SameLine();
-            const int n = d.stages[i].stageNumber;
-            const std::string label = (n == 7 ? std::string("Extra") : std::to_string(n)) + "##stage" +
+            const std::string label = stageLabel(d.stages[i]) + "##stage" +
                 std::to_string(i);
             if (ImGui::RadioButton(label.c_str(), d.stageIndex == static_cast<int>(i))) selectStage(
                 d, static_cast<int>(i));
@@ -301,8 +301,8 @@ void App::drawFrame() {
 
     if (docs_.empty()) {
         ImGui::Dummy(ImVec2(0, 20));
-        ImGui::TextWrapped("%s", tr("リプレイファイル(.rpy)をこのウィンドウにドロップ",
-                                    "Drop replay files (.rpy) onto this window."));
+        ImGui::TextWrapped("%s", tr("リプレイファイル(.rpy)をこのウィンドウにドロップ(東方紅魔郷 / 東方妖々夢 / 東方永夜抄 / 東方花映塚 / 東方文花帖 / 東方風神録 / 東方地霊殿 / 東方星蓮船 / ダブルスポイラー / 妖精大戦争 / 東方神霊廟)",
+                                    "Drop replay files (.rpy) onto this window (th06 / th06nc / th07 / th08 / th09 / th095 / th10 / th11 / th12 / th125 / th128 / th13 / th14 / th143 / th15 / th16 / th165 / th17 / th18 / th20)."));
     }
     else if (ImGui::BeginTabBar("docs", ImGuiTabBarFlags_FittingPolicyScroll)) {
         for (const std::unique_ptr<Doc>& up : docs_) {
@@ -355,40 +355,164 @@ void App::drawRangeControls() {
 std::vector<App::StatRow> App::buildMetaRows(const Doc& doc) const {
     const ReplayMeta& m = doc.meta;
     std::vector<StatRow> rows;
-    std::string chara = displayChara(m.chara);
+    std::string chara = displayChara(doc.data.gameId, m.chara);
     if (chara != m.chara && !m.chara.empty()) chara += " (" + m.chara + ")";
+    rows.push_back({
+        tr("ゲーム", "Game"),
+        doc.data.gameId == "th06nc" ? tr("東方紅魔郷 New Classic (th06nc)", "Embodiment of Scarlet Devil: New Classic (th06nc)")
+        : doc.data.gameId == "th06" ? tr("東方紅魔郷 (th06)", "Embodiment of Scarlet Devil (th06)")
+        : doc.data.gameId == "th07" ? tr("東方妖々夢 (th07)", "Perfect Cherry Blossom (th07)")
+        : doc.data.gameId == "th08" ? tr("東方永夜抄 (th08)", "Imperishable Night (th08)")
+        : doc.data.gameId == "th09" ? tr("東方花映塚 (th09)", "Phantasmagoria of Flower View (th09)")
+        : doc.data.gameId == "th095" ? tr("東方文花帖 (th095)", "Shoot the Bullet (th095)")
+        : doc.data.gameId == "th10" ? tr("東方風神録 (th10)", "Mountain of Faith (th10)")
+        : doc.data.gameId == "th11" ? tr("東方地霊殿 (th11)", "Subterranean Animism (th11)")
+        : doc.data.gameId == "th12" ? tr("東方星蓮船 (th12)", "Undefined Fantastic Object (th12)")
+        : doc.data.gameId == "th125" ? tr("ダブルスポイラー (th125)", "Double Spoiler (th125)")
+        : doc.data.gameId == "th128" ? tr("妖精大戦争 (th128)", "Fairy Wars (th128)")
+        : doc.data.gameId == "th13" ? tr("東方神霊廟 (th13)", "Ten Desires (th13)")
+        : doc.data.gameId == "th14" ? tr("東方輝針城 (th14)", "Double Dealing Character (th14)")
+        : doc.data.gameId == "th143" ? tr("弾幕アマノジャク (th143)", "Impossible Spell Card (th143)")
+        : doc.data.gameId == "th15" ? tr("東方紺珠伝 (th15)", "Legacy of Lunatic Kingdom (th15)")
+        : doc.data.gameId == "th16" ? tr("東方天空璋 (th16)", "Hidden Star in Four Seasons (th16)")
+        : doc.data.gameId == "th165" ? tr("秘封ナイトメアダイアリー (th165)", "Violet Detector (th165)")
+        : doc.data.gameId == "th17" ? tr("東方鬼形獣 (th17)", "Wily Beast and Weakest Creature (th17)")
+        : doc.data.gameId == "th18" ? tr("東方虹龍洞 (th18)", "Unconnected Marketeers (th18)")
+        : doc.data.gameId == "th20" ? tr("東方錦上京 (th20)", "Fossilized Wonders (th20)")
+                                    : doc.data.gameId
+    });
     rows.push_back({tr("機体", "Character"), chara.empty() ? "-" : chara});
     rows.push_back({tr("難易度", "Difficulty"), m.rank.empty() ? "-" : m.rank});
     rows.push_back({tr("進行", "Progress"), m.progress.empty() ? "-" : m.progress});
+    if (doc.data.header.spellPracticeId >= 0) {
+        rows.push_back({tr("種別", "Type"),
+                        fmt(tr("スペルプラクティス(スペルID %d)", "Spell Practice (spell ID %d)"),
+                            doc.data.header.spellPracticeId)});
+    }
     rows.push_back({tr("名前", "Name"), m.name.empty() ? "-" : m.name});
     rows.push_back({tr("日付", "Date"), m.date.empty() ? "-" : m.date});
-    rows.push_back({tr("スコア", "Score"), m.score.empty() ? "-" : m.score});
+    rows.push_back({tr("スコア", "Score"), std::to_string(doc.data.score)});
     rows.push_back({tr("処理落ち率", "Slow rate"), m.slowRate.empty() ? "-" : m.slowRate});
-    if (m.hasThprac) {
-        rows.push_back({
-            "ThPrac", fmt(tr("v%s(stage %d / section %d / phase %d / 残機%d ボム%d パワー%d)",
-                             "v%s (stage %d / section %d / phase %d / life %d bomb %d power %d)"),
-                          m.thpracVersion.c_str(), m.pracStage, m.pracSection, m.pracPhase, m.pracLife, m.pracBomb,
-                          m.pracPower)
-        });
-    }
-    else {
-        rows.push_back({"ThPrac", "-"});
+    if (m.hasThprac || doc.data.gameId == "th12") {
+        if (m.hasThprac && m.pracMode == 0) {
+            rows.push_back({
+                "ThPrac", fmt(tr("v%s(通常プレイ。ズレ修正用データ付き)",
+                                 "v%s (vanilla run, desync-fix data attached)"),
+                              m.thpracVersion.c_str())
+            });
+        }
+        else if (m.hasThprac) {
+            rows.push_back({
+                "ThPrac", fmt(tr("v%s(stage %d / section %d / phase %d / 残機%d ボム%d パワー%d)",
+                                 "v%s (stage %d / section %d / phase %d / life %d bomb %d power %d)"),
+                              m.thpracVersion.c_str(), m.pracStage, m.pracSection, m.pracPhase, m.pracLife, m.pracBomb,
+                              m.pracPower)
+            });
+        }
+        else {
+            rows.push_back({"ThPrac", "-"});
+        }
     }
     const ReplayHeaderInfo& h = doc.data.header;
     rows.push_back({
         tr("ヘッダの値(機体 / 難易度 / ステージ数)", "Header (character / difficulty / stages)"),
-        fmt("%s / %s / %d", headerCharaName(h.charaIndex, h.shotType).c_str(), difficultyName(h.difficulty).c_str(),
+        fmt("%s / %s / %d", headerCharaName(doc.data.gameId, h.charaIndex, h.shotType).c_str(), difficultyName(doc.data.gameId, h.difficulty).c_str(),
             h.stageCount)
     });
-    const std::string stageLabel = doc.data.stageNumber == 7
-                                       ? std::string("Extra")
-                                       : std::to_string(doc.data.stageNumber);
-    rows.push_back({
-        tr("表示中のステージ", "Stage shown"),
-        fmt(tr("%s(開始時のスコア %u、%zu フレーム)", "%s (start score %u, %zu frames)"), stageLabel.c_str(), doc.data.startScore,
-            doc.data.frames.size())
-    });
+    const std::string stageLabel = ::stageLabel(doc.data);
+    std::string stageShown = fmt(tr("%s(開始時のスコア %llu、%zu%s フレーム)", "%s (start score %llu, %zu%s frames)"),
+                                 stageLabel.c_str(), (unsigned long long)doc.data.startScore, doc.data.frames.size(),
+                                 doc.data.frameCountExact ? "" : tr("以上", "+"));
+    if (doc.data.hasEndScore) {
+        stageShown += fmt(tr("、終了時のスコア %llu", ", end score %llu"), (unsigned long long)doc.data.endScore);
+    }
+    rows.push_back({tr("表示中のステージ", "Stage shown"), stageShown});
+    if (doc.data.hasStageStartState) {
+        if (doc.data.gameId == "th09") {
+            rows.push_back({
+                tr("ステージ開始時の状態", "State at stage start"),
+                fmt(tr("残機%d / 対戦相手 %s(スコア %llu)",
+                       "lives %d / opponent %s (score %llu)"),
+                    doc.data.startLives, doc.data.opponentChara.c_str(), (unsigned long long)doc.data.opponentScore)
+            });
+        } else if (doc.data.gameId == "th10") {
+            rows.push_back({
+                tr("ステージ開始時の状態", "State at stage start"),
+                fmt(tr("残機%d / パワー%.2f / 得点アイテムの価値%d",
+                       "lives %d / power %.2f / point item value %d"),
+                    doc.data.startLives, doc.data.startPower / 20.0, doc.data.startPiv)
+            });
+        } else if (doc.data.gameId == "th11") {
+            rows.push_back({
+                tr("ステージ開始時の状態", "State at stage start"),
+                fmt(tr("残機%d(かけら%d) / パワー%.2f / グレイズ%d / 得点アイテムの価値%d",
+                       "lives %d (pieces %d) / power %.2f / graze %d / point item value %d"),
+                    doc.data.startLives, doc.data.startLifePieces, doc.data.startPower / 20.0,
+                    doc.data.startGraze, doc.data.startPiv)
+            });
+        } else if (doc.data.gameId == "th13") {
+            rows.push_back({
+                tr("ステージ開始時の状態", "State at stage start"),
+                fmt(tr("残機%d(かけら%d) / ボム%d(かけら%d) / パワー%.2f / 得点アイテムの価値%d / 霊界%d",
+                       "lives %d (pieces %d) / bombs %d (pieces %d) / power %.2f / point item value %d / trance %d"),
+                    doc.data.startLives, doc.data.startLifePieces, doc.data.startBombs,
+                    doc.data.startBombPieces, doc.data.startPower / 100.0, doc.data.startPiv,
+                    doc.data.startTrance)
+            });
+        } else if (doc.data.gameId == "th14" || doc.data.gameId == "th15" || doc.data.gameId == "th16" || doc.data.gameId == "th17" || doc.data.gameId == "th18" || doc.data.gameId == "th20") {
+            rows.push_back({
+                tr("ステージ開始時の状態", "State at stage start"),
+                fmt(tr("残機%d(かけら%d) / ボム%d(かけら%d) / パワー%.2f / グレイズ%d / 得点アイテムの価値%d",
+                       "lives %d (pieces %d) / bombs %d (pieces %d) / power %.2f / graze %d / point item value %d"),
+                    doc.data.startLives, doc.data.startLifePieces, doc.data.startBombs,
+                    doc.data.startBombPieces, doc.data.startPower / 100.0, doc.data.startGraze,
+                    doc.data.startPiv)
+            });
+        } else if (doc.data.gameId == "th128") {
+            rows.push_back({
+                tr("ステージ開始時の状態", "State at stage start"),
+                fmt(tr("やる気%.1f%% / グレイズ%d",
+                       "motivation %.1f%% / graze %d"),
+                    doc.data.startMotivation / 512.0, doc.data.startGraze)
+            });
+        } else if (doc.data.gameId == "th12") {
+            rows.push_back({
+                tr("ステージ開始時の状態", "State at stage start"),
+                fmt(tr("残機%d(かけら%d) / ボム%d(かけら%d) / パワー%.2f / グレイズ%d / 得点アイテムの価値%d / UFOトークン %s/%s/%s",
+                       "lives %d (pieces %d) / bombs %d (pieces %d) / power %.2f / graze %d / point item value %d / UFO tokens %s/%s/%s"),
+                    doc.data.startLives, doc.data.startLifePieces, doc.data.startBombs,
+                    doc.data.startBombPieces, doc.data.startPower / 100.0, doc.data.startGraze,
+                    doc.data.startPiv, th12UfoTokenName(doc.data.startUfoTokens[0]),
+                    th12UfoTokenName(doc.data.startUfoTokens[1]),
+                    th12UfoTokenName(doc.data.startUfoTokens[2]))
+            });
+        } else {
+            rows.push_back({
+                tr("ステージ開始時の状態", "State at stage start"),
+                fmt(tr("残機%d / ボム%d / パワー%d / ランク%d / 得点アイテム%d",
+                       "lives %d / bombs %d / power %d / rank %d / point items %d"),
+                    doc.data.startLives, doc.data.startBombs, doc.data.startPower, doc.data.startRank,
+                    doc.data.startPointItems)
+            });
+        }
+        if (doc.data.startYoukaiGauge > -10001) {
+            rows.push_back({
+                tr("ステージ開始時の妖怪ゲージなど", "Youkai gauge etc. at stage start"),
+                fmt(tr("妖怪ゲージ%.2f / グレイズ%d / 得点アイテムの価値%d / 時刻%d",
+                       "youkai gauge %.2f / graze %d / point item value %d / clock %d"),
+                    doc.data.startYoukaiGauge / 100.0, doc.data.startGraze, doc.data.startPiv,
+                    doc.data.startClock)
+            });
+        }
+        if (doc.data.startCherry >= 0) {
+            rows.push_back({
+                tr("ステージ開始時の桜点など", "Cherry etc. at stage start"),
+                fmt(tr("桜点%d/%d / グレイズ%d / 得点アイテムの価値%d",
+                       "cherry %d/%d / graze %d / point item value %d"),
+                    doc.data.startCherry, doc.data.startCherryMax, doc.data.startGraze, doc.data.startPiv)
+            });
+        }
+    }
     return rows;
 }
 
@@ -483,12 +607,26 @@ std::vector<App::StatRow> App::buildStats(const Doc& doc) const {
             rev.total, rev.overlap, rev.gap0, rev.gap1)
     });
 
+    const uint16_t focusMask = focusMaskForGame(doc.data.gameId);
     uint32_t focusPresses = 0;
     for (const KeyRow& r : doc.rows) {
-        if (r.def.mask != 0x8) continue;
+        if (r.def.mask != focusMask) continue;
         for (const Run& run : r.runs) if (run.start < end) ++focusPresses;
     }
-    rows.push_back({tr("低速キー(0x8)の押し直し回数", "Focus key (0x8) presses"), fmt("%u", focusPresses)});
+    rows.push_back({
+        fmt(tr("低速キー(0x%X)の押し直し回数", "Focus key (0x%X) presses"), focusMask), fmt("%u", focusPresses)
+    });
+
+    for (const EventDef& e : eventsForGame(doc.data.gameId)) {
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < end && i < doc.data.frames.size(); ++i) {
+            if (doc.data.frames[i].events & e.mask) ++count;
+        }
+        rows.push_back({
+            fmt(tr("イベント発生フレーム数(%s)", "Event frames (%s)"), tr(e.nameJa, e.nameEn)),
+            fmt(tr("%u フレーム", "%u frames"), count)
+        });
+    }
 
     if (!doc.data.fpsSamples.empty()) {
         std::map<int, int> counts;
@@ -527,22 +665,27 @@ void App::drawInfoTab() {
     if (d.stages.size() > 1) {
         ImGui::Dummy(ImVec2(0, 6));
         ImGui::SeparatorText(tr("ステージ一覧", "Stages"));
-        if (ImGui::BeginTable("stageList", 4,
+        if (ImGui::BeginTable("stageList", 5,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn(tr("ステージ", "Stage"));
-            ImGui::TableSetupColumn(tr("フレーム数(記録FPSからの実時間)", "Frames (real time from recorded FPS)"));
+            ImGui::TableSetupColumn(tr("フレーム数(実時間)", "Frames (real time)"));
             ImGui::TableSetupColumn(tr("開始時のスコア", "Score at start"));
+            ImGui::TableSetupColumn(tr("終了時のスコア", "Score at end"));
             ImGui::TableSetupColumn(tr("記録FPS(最小〜最大)", "Recorded FPS (min-max)"));
             ImGui::TableHeadersRow();
             for (const ReplayData& s : d.stages) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(s.stageNumber == 7 ? "Extra" : std::to_string(s.stageNumber).c_str());
+                ImGui::TextUnformatted(stageLabel(s).c_str());
                 ImGui::TableNextColumn();
                 ImGui::Text(
-                    "%s", fmt(tr("%zu(%.1f秒)", "%zu (%.1f s)"), s.frames.size(), cumulativeRealTime(s).back()).c_str());
+                    "%s", fmt(tr("%zu%s(%.1f秒)", "%zu%s (%.1f s)"), s.frames.size(),
+                              s.frameCountExact ? "" : tr("以上", "+"), cumulativeRealTime(s).back()).c_str());
                 ImGui::TableNextColumn();
-                ImGui::Text("%u", s.startScore);
+                ImGui::Text("%llu", (unsigned long long)s.startScore);
+                ImGui::TableNextColumn();
+                if (s.hasEndScore) ImGui::Text("%llu", (unsigned long long)s.endScore);
+                else ImGui::TextUnformatted("-");
                 ImGui::TableNextColumn();
                 if (s.fpsSamples.empty()) {
                     ImGui::TextUnformatted("-");
@@ -556,18 +699,29 @@ void App::drawInfoTab() {
         }
     }
     ImGui::Dummy(ImVec2(0, 6));
-    ImGui::Text("%s: %s    %s: %u", tr("ゲーム", "Game"), d.data.gameId.c_str(), tr("スコア(ヘッダ)", "Score (header)"),
-                d.data.score);
-    ImGui::Text("%s", fmt(tr("フレーム数: %zu(%.1f秒 @60fps)   記録FPSから積んだ実時間: %.2f秒",
-                             "Frames: %zu (%.1f s @60fps)   Real time from recorded FPS: %.2f s"),
-                          d.data.frames.size(), d.data.frames.size() / 60.0, d.realTime.back()).c_str());
+    ImGui::Text("%s: %s    %s: %llu", tr("ゲーム", "Game"), d.data.gameId.c_str(), tr("スコア(ヘッダ)", "Score (header)"),
+                (unsigned long long)d.data.score);
+    if (d.data.fpsSamples.empty()) {
+        ImGui::Text("%s", fmt(tr("フレーム数: %zu%s(%.1f秒 @60fps。記録FPSは無い形式です)",
+                                 "Frames: %zu%s (%.1f s @60fps; no recorded FPS in this format)"),
+                              d.data.frames.size(), d.data.frameCountExact ? "" : tr("以上", "+"),
+                              d.data.frames.size() / 60.0).c_str());
+    }
+    else {
+        ImGui::Text("%s", fmt(tr("フレーム数: %zu(%.1f秒 @60fps)   記録FPSから積んだ実時間: %.2f秒",
+                                 "Frames: %zu (%.1f s @60fps)   Real time from recorded FPS: %.2f s"),
+                              d.data.frames.size(), d.data.frames.size() / 60.0, d.realTime.back()).c_str());
+    }
     for (const std::string& w : d.data.warnings) ImGui::TextColored(ImVec4(0.8f, 0.4f, 0.0f, 1.0f), "%s %s",
                                                                     tr("警告:", "Warning:"), w.c_str());
 
     ImGui::Dummy(ImVec2(0, 6));
     ImGui::SeparatorText(tr("統計", "Statistics"));
-    ImGui::TextDisabled("%s", tr("集計範囲は上の手動終端チェックで切り替え。反対方向のペア(0x10と0x20、0x40と0x80)は推定",
-                                 "Range follows the manual-end checkbox above. Opposite-direction pairs (0x10/0x20, 0x40/0x80) are inferred"));
+    ImGui::TextDisabled("%s", (d.data.gameId == "th06" || d.data.gameId == "th07" || d.data.gameId == "th08")
+        ? tr("集計範囲は上の手動終端チェックで切り替え。キー割り当ては解析済みソースで確定",
+             "Range follows the manual-end checkbox above. Key mapping is confirmed from the decompiled source")
+        : tr("集計範囲は上の手動終端チェックで切り替え。反対方向のペア(0x10と0x20、0x40と0x80)は推定",
+             "Range follows the manual-end checkbox above. Opposite-direction pairs (0x10/0x20, 0x40/0x80) are inferred"));
     const std::vector<StatRow> rows = buildStats(d);
     if (ImGui::BeginTable(
         "stats", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
@@ -610,13 +764,22 @@ void App::drawCompareTab() {
     for (const std::unique_ptr<Doc>& d : docs_) ImGui::TableSetupColumn(
         (d->name + "##c" + std::to_string(d->id)).c_str(), ImGuiTableColumnFlags_WidthFixed, 380.0f);
     ImGui::TableHeadersRow();
-    for (size_t r = 0; r < all[0].size(); ++r) {
+    // ゲームが違うと項目の顔ぶれが変わるので、項目名でそろえる
+    std::vector<std::string> labels;
+    for (const std::vector<StatRow>& rows : all) {
+        for (const StatRow& r : rows) {
+            if (std::find(labels.begin(), labels.end(), r.first) == labels.end()) labels.push_back(r.first);
+        }
+    }
+    for (const std::string& label : labels) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(all[0][r].first.c_str());
-        for (size_t k = 0; k < all.size(); ++k) {
+        ImGui::TextUnformatted(label.c_str());
+        for (const std::vector<StatRow>& rows : all) {
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(all[k][r].second.c_str());
+            const auto it = std::find_if(rows.begin(), rows.end(),
+                                         [&](const StatRow& r) { return r.first == label; });
+            ImGui::TextUnformatted(it == rows.end() ? "-" : it->second.c_str());
         }
     }
     ImGui::EndTable();
@@ -627,6 +790,7 @@ void App::drawTimelineTab() {
     const float rowH = 26.0f;
     const float axisH = 30.0f;
     const uint32_t frameCount = static_cast<uint32_t>(cur_->data.frames.size());
+    const std::vector<EventDef>& eventDefs = eventsForGame(cur_->data.gameId);
 
     ImGui::TextDisabled("%s", tr("ホイール: ズーム / ドラッグ: 移動 / 帯にマウスを乗せると開始と長さを表示。* は推定のキー割り当て",
                                  "Wheel: zoom / drag: pan / hover a bar for start and width. * = estimated key mapping"));
@@ -655,7 +819,8 @@ void App::drawTimelineTab() {
         ImGui::SliderFloat("##scrollSlider", &cur_->scrollFrame, 0.0f, maxScroll,
                            tr("表示の開始フレーム %.0f", "view starts at frame %.0f"));
     }
-    const ImVec2 canvasSize(canvasW, axisH + rowH * static_cast<float>(cur_->rows.size()));
+    const ImVec2 canvasSize(canvasW,
+                            axisH + rowH * static_cast<float>(cur_->rows.size() + eventDefs.size()));
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
 
     if (cur_->needFit) {
@@ -684,10 +849,14 @@ void App::drawTimelineTab() {
     const float x1 = p0.x + canvasW;
     const float yRows = p0.y + axisH;
     dl->AddRectFilled(p0, ImVec2(x1, p0.y + canvasSize.y), IM_COL32(255, 255, 255, 255));
-    for (size_t r = 0; r < cur_->rows.size(); ++r) {
+    for (size_t r = 0; r < cur_->rows.size() + eventDefs.size(); ++r) {
         const float y = yRows + rowH * static_cast<float>(r);
         if (r % 2 == 0) dl->AddRectFilled(ImVec2(p0.x, y), ImVec2(x1, y + rowH), IM_COL32(244, 244, 244, 255));
-        dl->AddText(ImVec2(p0.x + 6, y + 5), IM_COL32(0, 0, 0, 255), cur_->rows[r].def.name);
+        const char* label = r < cur_->rows.size()
+                                ? cur_->rows[r].def.name
+                                : tr(eventDefs[r - cur_->rows.size()].nameJa,
+                                     eventDefs[r - cur_->rows.size()].nameEn);
+        dl->AddText(ImVec2(p0.x + 6, y + 5), IM_COL32(0, 0, 0, 255), label);
     }
 
     dl->PushClipRect(ImVec2(x0, p0.y), ImVec2(x1, p0.y + canvasSize.y), true);
@@ -727,6 +896,23 @@ void App::drawTimelineTab() {
         }
     }
 
+    // イベント(th07)の発生フレームに印を付ける
+    if (!eventDefs.empty()) {
+        const uint32_t first = static_cast<uint32_t>(std::max(0.0f, std::floor(visStart)));
+        const uint32_t last = std::min(frameCount, static_cast<uint32_t>(std::ceil(visEnd)) + 1);
+        for (uint32_t i = first; i < last; ++i) {
+            const uint16_t ev = cur_->data.frames[i].events;
+            if (!ev) continue;
+            const float x = x0 + (static_cast<float>(i) - cur_->scrollFrame) * cur_->pxPerFrame;
+            for (size_t e = 0; e < eventDefs.size(); ++e) {
+                if (!(ev & eventDefs[e].mask)) continue;
+                const float y = yRows + rowH * static_cast<float>(cur_->rows.size() + e);
+                dl->AddRectFilled(ImVec2(x, y + 4), ImVec2(x + std::max(2.0f, cur_->pxPerFrame), y + rowH - 4),
+                                  rowColor(cur_->rows.size() + e));
+            }
+        }
+    }
+
     // 手動で指定した集計終端
     if (cur_->useManualEnd) {
         const uint32_t endFrame = analysisEnd(*cur_);
@@ -749,6 +935,15 @@ void App::drawTimelineTab() {
             ImGui::BeginTooltip();
             ImGui::Text("%s", fmt(tr("フレーム %d  (%.3f秒)  held=0x%04X", "Frame %d  (%.3f s)  held=0x%04X"),
                                   f, cur_->realTime[f], cur_->data.frames[f].held).c_str());
+            if (cur_->data.frames[f].events) {
+                std::string names;
+                for (const EventDef& e : eventDefs) {
+                    if (!(cur_->data.frames[f].events & e.mask)) continue;
+                    if (!names.empty()) names += " / ";
+                    names += tr(e.nameJa, e.nameEn);
+                }
+                if (!names.empty()) ImGui::Text("%s", fmt(tr("イベント: %s", "Events: %s"), names.c_str()).c_str());
+            }
             if (r >= 0 && r < static_cast<int>(cur_->rows.size())) {
                 const std::vector<Run>& runs = cur_->rows[r].runs;
                 auto it = std::lower_bound(runs.begin(), runs.end(), static_cast<float>(f),
@@ -829,16 +1024,20 @@ void App::drawWindowTab() {
     ImGui::SetNextItemWidth(220);
     ImGui::SliderInt(tr("窓の長さ(フレーム)", "Window (frames)"), &cur_->windowFrames, 5, 180);
     ImGui::SameLine();
-    const char* seriesNames[] = {
-        tr("方向 0x10*", "Dir 0x10*"), tr("方向 0x20*", "Dir 0x20*"), tr("方向 0x40*", "Dir 0x40*"),
-        tr("方向 0x80*", "Dir 0x80*"), tr("方向キー全部", "All dir keys")
-    };
+    std::vector<std::string> seriesLabels;
+    for (const KeyRow& row : cur_->rows) if (row.def.isDirection) seriesLabels.push_back(row.def.name);
+    seriesLabels.push_back(tr("方向キー全部", "All dir keys"));
+    std::vector<const char*> seriesNames;
+    for (const std::string& s : seriesLabels) seriesNames.push_back(s.c_str());
+    if (cur_->windowSeries >= static_cast<int>(seriesNames.size())) cur_->windowSeries =
+        static_cast<int>(seriesNames.size()) - 1;
     ImGui::SetNextItemWidth(160);
-    ImGui::Combo(tr("対象", "Series"), &cur_->windowSeries, seriesNames, 5);
+    ImGui::Combo(tr("対象", "Series"), &cur_->windowSeries, seriesNames.data(),
+                 static_cast<int>(seriesNames.size()));
 
     const uint32_t endFrame = analysisEnd(*cur_);
     std::vector<const std::vector<Run>*> lists;
-    if (cur_->windowSeries == 4) {
+    if (cur_->windowSeries == static_cast<int>(seriesLabels.size()) - 1) {
         for (const KeyRow& row : cur_->rows) if (row.def.isDirection) lists.push_back(&row.runs);
     }
     else {
@@ -949,14 +1148,15 @@ void App::drawFpsTab() {
 
 void App::drawRawTab() {
     ImGui::TextDisabled("%s", tr("フレームごとの生データ(CSVには「ファイル」メニューから書き出せます)", "Raw per-frame data (export via File menu)"));
-    if (!ImGui::BeginTable("rawTable", 12,
+    const int cols = 4 + static_cast<int>(cur_->rows.size()) + 2;
+    if (!ImGui::BeginTable("rawTable", cols,
                            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-                           ImGuiTableFlags_SizingFixedFit)) return;
+                           ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit)) return;
     ImGui::TableSetupScrollFreeze(1, 1);
-    const char* heads[] = {
-        "Frame", "Held", "Pressed", "Released", "Shot", "Focus*", "0x10", "0x20", "0x40", "0x80", "FPS", "Time(s)"
-    };
-    for (const char* h : heads) ImGui::TableSetupColumn(h);
+    for (const char* h : {"Frame", "Held", "Pressed", "Released"}) ImGui::TableSetupColumn(h);
+    for (const KeyRow& row : cur_->rows) ImGui::TableSetupColumn(row.def.name);
+    ImGui::TableSetupColumn("FPS");
+    ImGui::TableSetupColumn("Time(s)");
     ImGui::TableHeadersRow();
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(cur_->data.frames.size()));
@@ -972,14 +1172,14 @@ void App::drawRawTab() {
             ImGui::Text("%04X", f.pressed);
             ImGui::TableNextColumn();
             ImGui::Text("%04X", f.released);
-            const uint16_t masks[] = {0x1, 0x8, 0x10, 0x20, 0x40, 0x80};
-            for (uint16_t m : masks) {
+            for (const KeyRow& row : cur_->rows) {
                 ImGui::TableNextColumn();
-                ImGui::Text("%d", (f.held & m) ? 1 : 0);
+                ImGui::Text("%d", (f.held & row.def.mask) ? 1 : 0);
             }
             const size_t chunk = static_cast<size_t>(i) / 30;
             ImGui::TableNextColumn();
-            ImGui::Text("%d", chunk < cur_->data.fpsSamples.size() ? cur_->data.fpsSamples[chunk] : 0);
+            if (cur_->data.fpsSamples.empty()) ImGui::TextUnformatted("-");
+            else ImGui::Text("%d", chunk < cur_->data.fpsSamples.size() ? cur_->data.fpsSamples[chunk] : 0);
             ImGui::TableNextColumn();
             ImGui::Text("%.4f", cur_->realTime[static_cast<size_t>(i)]);
         }

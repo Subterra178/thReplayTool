@@ -4,6 +4,8 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <utility>
+#include <vector>
 #include "core/keyDefs.h"
 #include "core/pathUtil.h"
 #include "core/replayMeta.h"
@@ -122,6 +124,8 @@ bool writeFramesXlsx(const ReplayData& data, const std::string& sourcePath, cons
                                    [](const auto& a, const auto& b) { return a.second < b.second; })->first;
     }
     const double fps = modeFps;
+    const std::vector<KeyDef>& keys = keysForGame(data.gameId);
+    const std::vector<EventDef>& events = eventsForGame(data.gameId);
 
     // info
     std::string info;
@@ -131,11 +135,15 @@ bool writeFramesXlsx(const ReplayData& data, const std::string& sourcePath, cons
     };
     addRow(cellStr("A1", "リプレイのフレーム別入力", 4));
     addRow(cellStr("A2", "ファイル") + cellStr("B2", sourcePath));
-    addRow(cellStr("A3", "想定fps") + cellNum("B3", fps) + cellStr("C3", "初期値は記録FPSの最頻値。この値を変えると Frames の時刻列が再計算されます"));
-    addRow(cellStr("A4", "フレーム数") + cellNum("B4", static_cast<double>(n)));
+    addRow(cellStr("A3", "想定fps") + cellNum("B3", fps) + cellStr("C3", fpsCount > 0
+        ? "初期値は記録FPSの最頻値。この値を変えると Frames の時刻列が再計算されます"
+        : "この形式には記録FPSが無いため60。この値を変えると Frames の時刻列が再計算されます"));
+    addRow(cellStr("A4", "フレーム数") + cellNum("B4", static_cast<double>(n)) +
+           (data.frameCountExact ? std::string()
+                                 : cellStr("C4", "終了フレームが記録されていないため、実際はこれ以上あります")));
     addRow("");
     addRow(cellStr("A6", "キービット", 1) + cellStr("B6", "意味", 1));
-    for (const KeyDef& k : th12Keys()) {
+    for (const KeyDef& k : keys) {
         char mask[16];
         std::snprintf(mask, sizeof(mask), "0x%04X", k.mask);
         addRow(cellStr("A" + std::to_string(row), mask) + cellStr("B" + std::to_string(row),
@@ -145,18 +153,102 @@ bool writeFramesXlsx(const ReplayData& data, const std::string& sourcePath, cons
     addRow(cellStr("A" + std::to_string(row), "Held") + cellStr("B" + std::to_string(row), "そのフレームで押されているキー"));
     addRow(cellStr("A" + std::to_string(row), "Pressed") + cellStr("B" + std::to_string(row), "そのフレームで新たに押されたキー"));
     addRow(cellStr("A" + std::to_string(row), "Released") + cellStr("B" + std::to_string(row), "そのフレームで離されたキー"));
-    addRow(cellStr("A" + std::to_string(row), "記録FPS") + cellStr("B" + std::to_string(row),
-                                                                 "ゲームが30フレームごとに記録した値。実時間は 1/FPS の累積"));
+    addRow(cellStr("A" + std::to_string(row), "記録FPS") + cellStr("B" + std::to_string(row), fpsCount > 0
+        ? "ゲームが30フレームごとに記録した値。実時間は 1/FPS の累積"
+        : "この形式には記録FPSがありません。実時間は60fps換算"));
     {
         const ReplayMeta meta = parseReplayMeta(data.userInfo);
         addRow("");
-        const std::pair<const char*, std::string> items[] = {
-            {"機体", displayChara(meta.chara)}, {"難易度", meta.rank}, {"進行", meta.progress}, {"名前", meta.name},
-            {"日付", meta.date}, {"スコア", meta.score}, {"処理落ち率", meta.slowRate},
-            {"ThPrac", meta.hasThprac ? "v" + meta.thpracVersion : std::string("-")},
-            {"ステージ", data.stageNumber == 7 ? std::string("Extra") : std::to_string(data.stageNumber)},
-            {"ステージ開始時のスコア", std::to_string(data.startScore)},
+        std::vector<std::pair<std::string, std::string>> items = {
+            {"ゲーム", data.gameId},
+            {"機体", displayChara(data.gameId, meta.chara)}, {"難易度", meta.rank}, {"進行", meta.progress}, {"名前", meta.name},
+            {"日付", meta.date}, {"スコア", std::to_string(data.score)}, {"処理落ち率", meta.slowRate},
         };
+        if (data.header.spellPracticeId >= 0) {
+            items.push_back({"種別", "スペルプラクティス(スペルID " +
+                                         std::to_string(data.header.spellPracticeId) + ")"});
+        }
+        if (meta.hasThprac || data.gameId == "th12") {
+            items.push_back({"ThPrac", meta.hasThprac ? "v" + meta.thpracVersion : std::string("-")});
+        }
+        items.push_back({"ステージ", stageLabel(data)});
+        items.push_back({"ステージ開始時のスコア", std::to_string(data.startScore)});
+        if (data.hasEndScore) items.push_back({"ステージ終了時のスコア", std::to_string(data.endScore)});
+        if (data.hasStageStartState) {
+            if (data.gameId != "th128")
+                items.push_back({"ステージ開始時の残機", std::to_string(data.startLives)});
+            if (data.startLifePieces >= 0)
+                items.push_back({"ステージ開始時の残機のかけら", std::to_string(data.startLifePieces)});
+            if (data.gameId != "th09" && data.gameId != "th10" && data.gameId != "th11" && data.gameId != "th128")
+                items.push_back({"ステージ開始時のボム", std::to_string(data.startBombs)});
+            if (data.startBombPieces >= 0)
+                items.push_back({"ステージ開始時のボムのかけら", std::to_string(data.startBombPieces)});
+            if (data.gameId == "th09") {
+                items.push_back({"対戦相手", data.opponentChara});
+                items.push_back({"対戦相手のスコア", std::to_string(data.opponentScore)});
+            } else if (data.gameId == "th10") {
+                char powerBuf[16];
+                std::snprintf(powerBuf, sizeof(powerBuf), "%.2f", data.startPower / 20.0);
+                items.push_back({"ステージ開始時のパワー", powerBuf});
+                items.push_back({"ステージ開始時の得点アイテムの価値", std::to_string(data.startPiv)});
+            } else if (data.gameId == "th11") {
+                char powerBuf[16];
+                std::snprintf(powerBuf, sizeof(powerBuf), "%.2f", data.startPower / 20.0);
+                items.push_back({"ステージ開始時のパワー", powerBuf});
+                items.push_back({"ステージ開始時のグレイズ数", std::to_string(data.startGraze)});
+                items.push_back({"ステージ開始時の得点アイテムの価値", std::to_string(data.startPiv)});
+            } else if (data.gameId == "th13") {
+                char powerBuf[16];
+                std::snprintf(powerBuf, sizeof(powerBuf), "%.2f", data.startPower / 100.0);
+                items.push_back({"ステージ開始時のパワー", powerBuf});
+                items.push_back({"ステージ開始時の得点アイテムの価値", std::to_string(data.startPiv)});
+                items.push_back({"ステージ開始時の霊界ゲージ", std::to_string(data.startTrance)});
+            } else if (data.gameId == "th14" || data.gameId == "th15" || data.gameId == "th16" || data.gameId == "th17" || data.gameId == "th18" || data.gameId == "th20") {
+                char powerBuf[16];
+                std::snprintf(powerBuf, sizeof(powerBuf), "%.2f", data.startPower / 100.0);
+                items.push_back({"ステージ開始時のパワー", powerBuf});
+                items.push_back({"ステージ開始時のグレイズ数", std::to_string(data.startGraze)});
+                items.push_back({"ステージ開始時の得点アイテムの価値", std::to_string(data.startPiv)});
+            } else if (data.gameId == "th128") {
+                char motBuf[16];
+                std::snprintf(motBuf, sizeof(motBuf), "%.1f%%", data.startMotivation / 512.0);
+                items.push_back({"ステージ開始時のやる気", motBuf});
+                items.push_back({"ステージ開始時のグレイズ数", std::to_string(data.startGraze)});
+            } else if (data.gameId == "th12") {
+                char powerBuf[16];
+                std::snprintf(powerBuf, sizeof(powerBuf), "%.2f", data.startPower / 100.0);
+                items.push_back({"ステージ開始時のパワー", powerBuf});
+                items.push_back({"ステージ開始時のグレイズ数", std::to_string(data.startGraze)});
+                items.push_back({"ステージ開始時の得点アイテムの価値", std::to_string(data.startPiv)});
+                items.push_back({"ステージ開始時のUFOトークン",
+                                 std::string(th12UfoTokenName(data.startUfoTokens[0])) + "/" +
+                                 th12UfoTokenName(data.startUfoTokens[1]) + "/" +
+                                 th12UfoTokenName(data.startUfoTokens[2])});
+            } else {
+                items.push_back({"ステージ開始時のパワー", std::to_string(data.startPower)});
+                items.push_back({"ステージ開始時のランク", std::to_string(data.startRank)});
+                items.push_back({"ステージ開始時の得点アイテム数", std::to_string(data.startPointItems)});
+                if (data.startYoukaiGauge > -10001) {
+                    char gaugeBuf[16];
+                    std::snprintf(gaugeBuf, sizeof(gaugeBuf), "%.2f", data.startYoukaiGauge / 100.0);
+                    items.push_back({"ステージ開始時の妖怪ゲージ", gaugeBuf});
+                    items.push_back({"ステージ開始時のグレイズ数", std::to_string(data.startGraze)});
+                    items.push_back({"ステージ開始時の得点アイテムの価値", std::to_string(data.startPiv)});
+                    items.push_back({"ステージ開始時の時刻", std::to_string(data.startClock)});
+                }
+            }
+            if (data.startCherry >= 0) {
+                items.push_back({"ステージ開始時の桜点", std::to_string(data.startCherry)});
+                items.push_back({"ステージ開始時の桜点の上限", std::to_string(data.startCherryMax)});
+                items.push_back({"ステージ開始時のグレイズ数", std::to_string(data.startGraze)});
+                items.push_back({"ステージ開始時の得点アイテムの価値", std::to_string(data.startPiv)});
+            }
+        }
+        for (const EventDef& e : events) {
+            size_t count = 0;
+            for (const FrameInput& f : data.frames) if (f.events & e.mask) ++count;
+            items.push_back({std::string("イベント発生フレーム数(") + e.nameJa + ")", std::to_string(count)});
+        }
         for (const auto& it : items) {
             addRow(cellStr("A" + std::to_string(row), it.first) + cellStr(
                 "B" + std::to_string(row), it.second.empty() ? "-" : it.second));
@@ -165,12 +257,32 @@ bool writeFramesXlsx(const ReplayData& data, const std::string& sourcePath, cons
     const std::string infoXml = worksheetXml(colDef(1, 18) + colDef(2, 60) + colDef(3, 40), info, false, "");
 
     // Frames
-    const std::vector<const char*> heads = {
-        "Frame", "Time(s)", "Held", "Held(hex)", "Pressed", "Released",
-        "Shot 0x1", "Bomb 0x2", "Focus? 0x8", "K 0x10", "K 0x20", "K 0x40", "K 0x80",
-        "0x200", "0x400", "方向キー数", "総キー数", "記録FPS", "実時間(s)"
-    };
-    const uint16_t bits[] = {0x1, 0x2, 0x8, 0x10, 0x20, 0x40, 0x80, 0x200, 0x400};
+    std::vector<std::string> heads = {"Frame", "Time(s)", "Held", "Held(hex)", "Pressed", "Released"};
+    for (const KeyDef& k : keys) heads.push_back(k.name);
+    if (!events.empty()) {
+        heads.push_back("Events");
+        heads.push_back("Events(hex)");
+        for (const EventDef& e : events) heads.push_back(e.nameJa);
+    }
+    heads.push_back("方向キー数");
+    heads.push_back("総キー数");
+    heads.push_back("記録FPS");
+    heads.push_back("実時間(s)");
+    const int keyCol0 = 6; // キー列の先頭(G列)
+    const int eventsCol = keyCol0 + static_cast<int>(keys.size());
+    const int eventCol0 = eventsCol + 2;
+    const int dirCountCol = events.empty() ? eventsCol : eventCol0 + static_cast<int>(events.size());
+    const int totalCol = dirCountCol + 1;
+    const int fpsCol = totalCol + 1;
+    const int realTimeCol = fpsCol + 1;
+    // 方向キー列の範囲(SUM用)。方向キーは連続して並んでいる前提
+    int dirColFirst = -1;
+    int dirColLast = -1;
+    for (size_t b = 0; b < keys.size(); ++b) {
+        if (!keys[b].isDirection) continue;
+        if (dirColFirst < 0) dirColFirst = keyCol0 + static_cast<int>(b);
+        dirColLast = keyCol0 + static_cast<int>(b);
+    }
     std::string frames;
     frames.reserve(n * 700);
     {
@@ -196,32 +308,60 @@ bool writeFramesXlsx(const ReplayData& data, const std::string& sourcePath, cons
         cells += cellNum("F" + r, f.released);
         int total = 0;
         int dirCount = 0;
-        for (size_t b = 0; b < 9; ++b) {
-            const int v = (f.held & bits[b]) ? 1 : 0;
+        for (size_t b = 0; b < keys.size(); ++b) {
+            const int v = (f.held & keys[b].mask) ? 1 : 0;
             total += v;
-            if (bits[b] >= 0x10 && bits[b] <= 0x80) dirCount += v;
-            cells += cellFormula(colName(static_cast<int>(6 + b)) + r,
-                                 "MOD(INT($C" + r + "/" + std::to_string(bits[b]) + "),2)", v);
+            if (keys[b].isDirection) dirCount += v;
+            cells += cellFormula(colName(keyCol0 + static_cast<int>(b)) + r,
+                                 "MOD(INT($C" + r + "/" + std::to_string(keys[b].mask) + "),2)", v);
         }
-        cells += cellFormula("P" + r, "SUM(J" + r + ":M" + r + ")", dirCount);
-        cells += cellFormula("Q" + r, "SUM(G" + r + ":O" + r + ")", total);
+        if (!events.empty()) {
+            cells += cellNum(colName(eventsCol) + r, f.events);
+            std::snprintf(hex, sizeof(hex), "%04X", f.events);
+            cells += cellFormulaStr(colName(eventsCol + 1) + r, "DEC2HEX(" + colName(eventsCol) + r + ",4)", hex);
+            for (size_t b = 0; b < events.size(); ++b) {
+                const int v = (f.events & events[b].mask) ? 1 : 0;
+                cells += cellFormula(colName(eventCol0 + static_cast<int>(b)) + r,
+                                     "MOD(INT($" + colName(eventsCol) + r + "/" + std::to_string(events[b].mask) + "),2)", v);
+            }
+        }
+        const std::string dirCol = colName(dirCountCol);
+        const std::string totCol = colName(totalCol);
+        const std::string fpsColName = colName(fpsCol);
+        const std::string rtCol = colName(realTimeCol);
+        cells += cellFormula(dirCol + r,
+                             "SUM(" + colName(dirColFirst) + r + ":" + colName(dirColLast) + r + ")", dirCount);
+        cells += cellFormula(totCol + r,
+                             "SUM(" + colName(keyCol0) + r + ":" +
+                                 colName(keyCol0 + static_cast<int>(keys.size()) - 1) + r + ")",
+                             total);
         if (fpsCount > 0) {
             cells += cellFormula(
-                "R" + r, "INDEX(FPS!$B$2:$B$" + std::to_string(fpsCount + 1) + ",INT(A" + r + "/30)+1)", fpsValue);
+                fpsColName + r, "INDEX(FPS!$B$2:$B$" + std::to_string(fpsCount + 1) + ",INT(A" + r + "/30)+1)",
+                fpsValue);
         }
         else {
-            cells += cellNum("R" + r, fpsValue);
+            cells += cellNum(fpsColName + r, fpsValue);
         }
-        if (i == 0) cells += cellNum("S" + r, 0.0, 2);
-        else cells += cellFormula("S" + r, "S" + std::to_string(i + 1) + "+1/R" + std::to_string(i + 1), realTime, 2);
+        if (i == 0) cells += cellNum(rtCol + r, 0.0, 2);
+        else cells += cellFormula(rtCol + r,
+                                  rtCol + std::to_string(i + 1) + "+1/" + fpsColName + std::to_string(i + 1),
+                                  realTime, 2);
         realTime += 1.0 / fpsValue;
         (void)rp;
         frames += "<row r=\"" + r + "\">" + cells + "</row>";
     }
     std::string frameCols;
-    const double widths[] = {8, 12, 8, 10, 9, 9, 9, 9, 10, 8, 8, 8, 8, 8, 8, 10, 10, 10, 11};
-    for (int c = 0; c < 19; ++c) frameCols += colDef(c + 1, widths[c]);
-    const std::string framesXml = worksheetXml(frameCols, frames, true, "A1:S" + std::to_string(n + 1));
+    for (size_t c = 0; c < heads.size(); ++c) {
+        double width = 9.0;
+        if (c == 0) width = 8.0;
+        else if (c == 1) width = 12.0;
+        else if (c == 3) width = 10.0;
+        else if (static_cast<int>(c) >= dirCountCol) width = 10.0;
+        frameCols += colDef(static_cast<int>(c) + 1, width);
+    }
+    const std::string framesXml = worksheetXml(frameCols, frames, true,
+                                               "A1:" + colName(realTimeCol) + std::to_string(n + 1));
 
     // FPS
     std::string fpsRows;

@@ -1,6 +1,7 @@
 #include "core/th12Parser.h"
 #include <cstring>
 #include "core/decode.h"
+#include "core/replayMeta.h"
 #include "core/sjis.h"
 
 namespace {
@@ -22,7 +23,7 @@ namespace {
         size_t pos = offset;
         while (pos + 8 <= file.size() && std::memcmp(&file[pos], "USER", 4) == 0) {
             size_t size = readU32(file, pos + 4);
-            if (size < 8 || pos + size > file.size()) size = file.size() - pos;
+            if (size < 8 || size > file.size() - pos) size = file.size() - pos;
             size_t bodyStart = pos + 8;
             const size_t bodyEnd = pos + size;
             const bool isPrac = bodyEnd - bodyStart >= 4 && std::memcmp(&file[bodyStart], "PRAC", 4) == 0;
@@ -35,7 +36,7 @@ namespace {
                 std::string cleaned;
                 for (char c : text) if (c != '\r' && c != '\0') cleaned.push_back(c);
                 out += cleaned;
-                if (out.back() != '\n') out += '\n';
+                if (out.empty() || out.back() != '\n') out += '\n';
             }
             pos += size;
         }
@@ -56,7 +57,8 @@ ParseResult parseTh12(const std::vector<uint8_t>& file) {
     const uint32_t userOffset = readU32(file, 0x0C);
     const uint32_t compSize = readU32(file, 0x1C);
     const uint32_t decompSize = readU32(file, 0x20);
-    if (fileHeaderSize + static_cast<size_t>(compSize) > file.size()) return fail("あややややや...圧縮データの範囲がファイルを超えているようです!");
+    if (compSize > file.size() - fileHeaderSize) return fail("あややややや...圧縮データの範囲がファイルを超えているようです!");
+    if (decompSize > 64u * 1024 * 1024) return fail("展開後の大きさが大きすぎます");
 
     const std::vector<uint8_t> enc(file.begin() + fileHeaderSize,
                                    file.begin() + fileHeaderSize + compSize);
@@ -77,7 +79,7 @@ ParseResult parseTh12(const std::vector<uint8_t>& file) {
     header.charaIndex = static_cast<int>(readU32(data, 0x5C));
     header.shotType = static_cast<int>(readU32(data, 0x60));
     header.difficulty = static_cast<int>(readU32(data, 0x64));
-    const uint32_t finalScore = readU32(data, 0x14);
+    const uint64_t finalScore = static_cast<uint64_t>(readU32(data, 0x14)) * 10; // 記録値は表示スコアの1/10
 
     std::string userText;
     std::string userInfo;
@@ -86,6 +88,8 @@ ParseResult parseTh12(const std::vector<uint8_t>& file) {
         userInfo = decodeUserChunks(file, userOffset);
     }
 
+    if (userInfo.find("\nPRAC{") == std::string::npos) userInfo += extractThpracLine(file);
+
     ParseResult r;
     size_t pos = firstStageOffset;
     while (pos + stageHeaderSize <= data.size()) {
@@ -93,7 +97,7 @@ ParseResult parseTh12(const std::vector<uint8_t>& file) {
         const uint32_t frameCount = readU32(data, pos + 4);
         const uint32_t sizeField = readU32(data, pos + 8);
         const size_t fpsCount = (static_cast<size_t>(frameCount) + 29) / 30;
-        const size_t expected = static_cast<size_t>(frameCount) * 6 + fpsCount;
+        const uint64_t expected = static_cast<uint64_t>(frameCount) * 6 + fpsCount;
         const size_t inputStart = pos + stageHeaderSize;
         if (sizeField != expected || inputStart + expected > data.size()) {
             sharedWarnings.push_back("ステージ " + std::to_string(r.stages.size() + 1) +
@@ -105,7 +109,21 @@ ParseResult parseTh12(const std::vector<uint8_t>& file) {
         d.gameId = "th12";
         d.score = finalScore;
         d.stageNumber = stageNumber;
-        d.startScore = readU32(data, pos + 0x0C);
+        d.startScore = static_cast<uint64_t>(readU32(data, pos + 0x0C)) * 10;
+        // ステージ開始時の状態。オフセットはthrpy-parserのTh12構造定義に基づく
+        d.hasStageStartState = true;
+        d.startPower = static_cast<int>(readU32(data, pos + 0x10)); // 100~400
+        // 得点価値は内部値を表示値に換算する
+        d.startPiv = static_cast<int>(readU32(data, pos + 0x14) / 1000) * 10;
+        d.startLives = readU16(data, pos + 0x18);
+        // 残機のかけらは記録値が表示より1大きい(thrpy-parserの注記)
+        const int lifePieces = readU16(data, pos + 0x1A);
+        d.startLifePieces = lifePieces > 0 ? lifePieces - 1 : 0;
+        d.startBombs = readU16(data, pos + 0x1C);
+        d.startBombPieces = readU16(data, pos + 0x1E);
+        for (int i = 0; i < 3; ++i)
+            d.startUfoTokens[i] = static_cast<int>(readU32(data, pos + 0x20 + i * 4));
+        d.startGraze = static_cast<int>(readU32(data, pos + 0x44));
         d.header = header;
         d.userText = userText;
         d.userInfo = userInfo;
@@ -130,7 +148,7 @@ ParseResult parseTh12(const std::vector<uint8_t>& file) {
         d.fpsSamples.assign(data.begin() + static_cast<std::ptrdiff_t>(fpsStart),
                             data.begin() + static_cast<std::ptrdiff_t>(fpsStart + fpsCount));
         r.stages.push_back(std::move(d));
-        pos = inputStart + expected;
+        pos = inputStart + static_cast<size_t>(expected);
     }
     if (r.stages.empty()) return fail("ひゅい!?ステージのデータを読み込めませんでした");
     if (pos != data.size()) {
